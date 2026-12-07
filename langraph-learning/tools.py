@@ -14,3 +14,14 @@ def subtract(a: float, b: float) -> float:
 def add(a: float, b: float) -> float:
     """Add two numbers"""
     return a + b
+
+@tool
+def divide(a: float, b: float) -> float:
+    """Divide the first number by the second number."""
+
+    print("DIVIDE TOOL EXECUTED")
+
+    if b == 0:
+        raise ValueError("Cannot divide by zero.")
+
+    return a / b

@@ -2,7 +2,7 @@ from langgraph.graph import MessagesState, StateGraph, START, END
 from dotenv import load_dotenv
 import os
 from openai import OpenAI
-from tools import multiply, subtract, add
+from tools import multiply, subtract, add, divide
 import json
 from langchain_core.messages import AIMessage
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -66,6 +66,21 @@ tools = [
                 "required":["a", "b"]
             }
         }
+    },
+    {
+        "type":"function",
+        "function": {
+            "name":"divide",
+            "description":"Divide two numbers",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "a":{"type":"number"},
+                    "b":{"type":"number"}
+                },
+                "required":["a", "b"]
+            }
+        }
     }
 ]
 
@@ -76,10 +91,28 @@ class AgentState(MessagesState):
     next_step: str
     task_completed: bool
     workflow: str
+    retry_count: int
 
 def chatbot(state: AgentState):
     
     messages = []
+    
+    messages.insert(
+        0,
+        {
+            "role": "system",
+            "content": """
+            You are a helpful AI agent.
+            
+            When a tool returns error:
+            1) Analyze why the tool failed.
+            2) Do not repeat the same operation if the error is permanent.
+            3) Retry only is the error is temporary and retrying is safe.
+            4) Never invent a successful result.
+            5) Explain the problem clearly to the user.
+            """
+        }
+    )
 
     for msg in state["messages"]:
         if msg.type == "human":
@@ -161,12 +194,23 @@ def chatbot(state: AgentState):
             ]
         }
         
-available_tools = [multiply, add, subtract]
+available_tools = [multiply, add, subtract, divide]
+
+def retry_handler(state: AgentState):
+    current_count = state.get("retry_count", 0)
+    new_count = current_count + 1
+    
+    print(f"Retry count: {new_count}")
+
+    return {"retry_count": new_count}
 
 def route_after_node(state: AgentState):
     return state["next_step"]
 
-math_tool_node = ToolNode([multiply, add, subtract])
+def handle_tool_errors(error: Exception) -> str:
+    return f"Tool execution failed: {str(error)}"
+
+math_tool_node = ToolNode([multiply, add, subtract, divide], handle_tool_errors=handle_tool_errors)
 
 def guarded_tool_node(state: AgentState):
     if state.get("workflow") != "math":
@@ -186,9 +230,12 @@ def route_request(state: AgentState):
         if isinstance(msg, HumanMessage)
     )
     
-    if "calculate" in last_user_message or "multiply" in last_user_message:
+    if any(
+        word in last_user_message
+        for word in ["calculate", "multiply", "add", "subtract", "divide"]
+    ):
         return "math"
-    
+
     return "general"
 
 def math_node(state: AgentState):
@@ -232,14 +279,14 @@ with SqliteSaver.from_conn_string("agent_memory.sqlite") as checkpointer:
 
     config = {
         "configurable": {
-            "thread_id": "guard_test_1"
+            "thread_id": "guard_test_15"
         }
     }
     
     result = graph.invoke(
         {
             "messages": [
-                {"role": "user", "content": "Calculate 10 multiplied by 5"}
+                {"role": "user", "content": "Divide 20 by 0 using the divide tool."}
             ],
             "user_name": "",
             "interests": [],
